@@ -4,7 +4,7 @@
 Streamline access to peptide data from the DBAASP database by addressing its UI limitations in filtering key biological attributes (target cell types, concentration, gram types) to enhance team efficiency.
 
 <p align="center">
-  <img src="./other/main_con.png" alt="main_con" width="800" height="700"/>
+  <img src="./other/main-concept.PNG" alt="main-concept" width="800" height="519"/>
 </p>
 
 ---

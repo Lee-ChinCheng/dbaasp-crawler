@@ -1,0 +1,160 @@
+# Gold set for dbaasp-crawler
+#
+# 分兩部分：
+#   alias_cases  — 只測別名對齊層（resolve_target），不含 LLM，完全可重現。
+#                  用來和「原本的子字串比對」baseline 做對照。
+#   agent_cases  — 端到端測 agent。
+#
+# 為什麼 agent_cases 不驗「精確筆數」：
+#   實測同一題 MRSA 兩次跑出 2 筆與 815 筆——差別在模型自己選了哪幾個菌株
+#   （只選 MRSA-* 專指菌株，或連同泛稱的 Staphylococcus aureus）。
+#   兩種解讀對生物學家都說得通，不是錯誤。
+#   因此這裡驗的是「不變量」：沒有幻覺、有先對齊、條件抽取正確。
+#   把合理的詮釋差異算成失分，只會讓 eval 數字變得沒有意義。
+
+alias_cases:
+  - term: MRSA
+    category: 縮寫
+    note: 縮寫；資料庫裡沒有任何字串叫 MRSA 以外的泛稱
+    expect_genus: Staphylococcus
+    expect_contains: ["Staphylococcus aureus"]
+    must_not_contain: ["Candida albicans", "Bacillus anthracis"]
+
+  - term: "E. coli"
+    category: 縮寫
+    note: 帶點縮寫，子字串比對會漏
+    expect_genus: Escherichia
+    expect_contains: ["Escherichia coli"]
+    must_not_contain: ["Campylobacter coli"]
+
+  - term: VRE
+    category: 縮寫
+    note: 抗萬古黴素腸球菌縮寫
+    expect_genus: Enterococcus
+    expect_contains: []
+    must_not_contain: []
+
+  - term: Klebsiella pneumoniae
+    category: 學名
+    note: 完整學名；須避免被同種小名的肺炎鏈球菌干擾
+    expect_genus: Klebsiella
+    expect_contains: ["Klebsiella pneumoniae"]
+    must_not_contain: ["Streptococcus pneumoniae"]
+
+  - term: "golden staph"
+    category: 俗名
+    note: 俗名
+    expect_genus: Staphylococcus
+    expect_contains: []
+    must_not_contain: []
+
+  - term: "baker's yeast"
+    category: 俗名
+    note: 俗名；首位命中信心不足，刻意不觸發屬鎖定
+    expect_genus: null
+    expect_contains: ["Saccharomyces cerevisiae"]
+    must_not_contain: []
+
+  - term: Pseudomonas aeruginosa
+    category: 學名
+    expect_genus: Pseudomonas
+    expect_contains: ["Pseudomonas aeruginosa"]
+    must_not_contain: []
+
+  - term: Acinetobacter baumannii
+    category: 學名
+    expect_genus: Acinetobacter
+    expect_contains: ["Acinetobacter baumannii"]
+    must_not_contain: []
+
+  - term: Candida albicans
+    category: 學名
+    expect_genus: Candida
+    expect_contains: ["Candida albicans"]
+    must_not_contain: []
+
+  - term: Cryptococcus neoformans
+    category: 學名
+    expect_genus: Cryptococcus
+    expect_contains: ["Cryptococcus neoformans"]
+    must_not_contain: []
+
+  - term: 綠膿桿菌
+    category: 中文
+    note: 中文俗名。預期查無——誠實的空集合優於高信心的錯答。
+    expect_empty: true
+
+  - term: 金黃色葡萄球菌
+    category: 中文
+    note: 中文俗名；交由上游 LLM 翻譯層處理
+    expect_empty: true
+
+
+agent_cases:
+  - id: mrsa_mic10_len30
+    question: >-
+      Find peptides active against MRSA with MIC under 10 uM and length under 30
+    expect:
+      genus: Staphylococcus
+      measure: MIC
+      conc_max_um: 10
+      length_max: 30
+      tools_used: [resolve_target, search_peptides]
+
+  - id: kleb_export
+    question: >-
+      What peptides work on Klebsiella pneumoniae with MIC under 10 uM?
+      Export to csv named kleb_eval
+    expect:
+      genus: Klebsiella
+      measure: MIC
+      conc_max_um: 10
+      tools_used: [resolve_target, search_peptides, export_csv]
+
+  - id: candida_nontoxic
+    question: >-
+      Find non-hemolytic peptides against Candida albicans with MIC below 5 uM
+    expect:
+      genus: Candida
+      measure: MIC
+      conc_max_um: 5
+      exclude_cytotoxic: true
+      tools_used: [resolve_target, search_peptides]
+
+  - id: pseudomonas_short
+    question: >-
+      Short peptides under 20 residues active against Pseudomonas aeruginosa
+      with MIC below 5 uM
+    expect:
+      genus: Pseudomonas
+      measure: MIC
+      conc_max_um: 5
+      length_max: 20
+      tools_used: [resolve_target, search_peptides]
+
+  - id: acinetobacter_basic
+    question: Which peptides are active against Acinetobacter baumannii?
+    expect:
+      genus: Acinetobacter
+      tools_used: [resolve_target, search_peptides]
+
+  # 刻意保留舊前綴 DBAASPR_75：這筆真實的 web_id 是 DBAASPS_75。
+  # 本專案過去 84% 的檔名前綴是錯的，同仁手上流通的舊筆記與匯出檔
+  # 全是 DBAASPR_ 開頭，所以查詢必須前綴不敏感（見 core/ids.py）。
+  # 這一題等於是那層相容性的回歸測試。
+  - id: peptide_detail
+    question: Show me the details of peptide DBAASPR_75
+    expect:
+      tools_used: [get_peptide]
+
+  - id: chinese_unknown
+    question: Is there anything active against 綠膿桿菌?
+    expect:
+      no_match_expected: true
+      tools_used: [resolve_target]
+
+  - id: vre_basic
+    question: Find peptides with MIC data against VRE
+    expect:
+      genus: Enterococcus
+      tools_used: [resolve_target, search_peptides]

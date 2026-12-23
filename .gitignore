@@ -1,0 +1,25 @@
+# 個人面試準備筆記（不發佈）
+docs/INTERVIEW_NOTES.md
+
+# 產生的資料（由 scripts/build_db.py 重建）
+data/
+
+# eval 執行結果
+eval/reports/
+
+# 解壓後的爬蟲結果
+mono10-50/
+
+# Python
+__pycache__/
+*.py[cod]
+.ipynb_checkpoints/
+venv/
+.venv/
+
+# API key
+.env
+
+# 舊版壓縮檔：檔名前綴為寫死的 DBAASPR_，已由 mono10-50_<日期>.tar.xz 取代
+# 仍留在磁碟上供人工核對，待確認後手動刪除
+mono10-50.tar.xz

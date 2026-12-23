@@ -71,7 +71,7 @@ def ask_ollama(term):
         return "It's not a biology term."
 
     prompt = f"""
-    You are a biology domain expert with strong knowledge of biological nomenclature and synonyms.
+    You are a biology domain expert in biological nomenclature and synonyms.
 
     Task:
     Provide common aliases, synonyms, or abbreviations for the biological term: "{term}".

@@ -2,6 +2,16 @@ import streamlit as st
 import os, csv
 from aliasLLM import ask_ollama
 
+# W1: 別名對齊（grounded alias resolution）。
+# DB 尚未建置時靜默降級，確保同仁既有的關鍵字流程永遠可用。
+try:
+    from core.resolve import resolve_target, total_activities
+    from core.vocab import extract_name_candidates
+    from core import db as _db
+    _RESOLVE_OK = os.path.exists(_db.DB_PATH)
+except Exception:
+    _RESOLVE_OK = False
+
 # command: streamlit run step1_arrange.py
 
 # -----------------------
@@ -119,16 +129,71 @@ if "alias_result" not in st.session_state:
     st.session_state.alias_result = None
 
 
-# Button 1: 
+if "resolved" not in st.session_state:
+    st.session_state.resolved = None
+
+
+def _ground(term):
+    """先直接對齊資料庫；命中不足時才請 LLM 展開別名，再把別名逐一對齊。
+
+    關鍵：LLM 產生的別名不會直接拿去查詢，一律要先通過 resolve_target
+    比對到 target_vocab 裡真實存在的字串，否則就是靜默回傳空結果。
+    """
+    steps = []
+    hits = resolve_target(term, limit=12)
+    steps.append(("直接對齊資料庫", term, len(hits)))
+
+    if len(hits) < 3:                       # 命中太少，才動用 LLM
+        raw = ask_ollama(term) or ""
+        aliases = [a for a in extract_name_candidates(raw, limit=6)
+                   if a.lower() != "none"]
+        steps.append(("LLM 展開別名", ", ".join(aliases) or "（無）", 0))
+        seen = {h.vocab_id for h in hits}
+        for a in aliases:
+            got = [m for m in resolve_target(a, limit=8)
+                   if m.vocab_id not in seen]
+            seen.update(m.vocab_id for m in got)
+            hits.extend(got)
+            steps.append((f"對齊別名「{a}」", a, len(got)))
+        hits.sort(key=lambda m: (-m.score, -m.n_activities))
+    return hits[:15], steps
+
+
+# Button 1:
 if st.button("Alias_Searching"):
     if not alias_input:
         st.error("Please enter a biological term.")
+    elif _RESOLVE_OK:
+        with st.spinner("對齊資料庫詞彙中…"):
+            st.session_state.resolved = _ground(alias_input)
+        st.session_state.alias_result = None
     else:
         st.session_state.alias_result = ask_ollama(alias_input)
+        st.session_state.resolved = None
 
 # Display space 1
 st.subheader("Alias Result")
-if st.session_state.alias_result is not None:
+if st.session_state.resolved is not None:
+    hits, steps = st.session_state.resolved
+    with st.expander("對齊過程", expanded=False):
+        for label, detail, n in steps:
+            st.write(f"- **{label}**：`{detail}` → {n} 筆命中")
+    if not hits:
+        st.warning("資料庫中查無可信對應。請改用學名（例如 "
+                   "Staphylococcus aureus），或確認該 target 確實收錄於 DBAASP。")
+    else:
+        st.success(f"對齊到 {len(hits)} 個資料庫實際存在的 target，"
+                   f"共 {total_activities(hits):,} 筆 assay 資料")
+        st.dataframe(
+            [{"Target (資料庫原字串)": m.species_display,
+              "assay 筆數": m.n_activities,
+              "類別": m.kind,
+              "相似度": round(m.score, 3),
+              "來源": m.via} for m in hits],
+            use_container_width=True, hide_index=True)
+        st.caption("把下面這行貼到 step 3 即可依這些 target 篩選：")
+        st.code(",".join(m.species_display for m in hits), language=None)
+elif st.session_state.alias_result is not None:
     st.write(st.session_state.alias_result)
 else:
     st.write("No alias result yet.")

@@ -123,19 +123,48 @@ def parse_peptide_csv(path):
     return phys, acts, seq_detail, web_id
 
 
-_api_cache_warned = []
+def web_id_from_filename(fn):
+    """檔名裡的 web_id，前綴不合法則回 None。
+
+    rename_detail_csvs.py 執行後，檔名本身就是權威值。但舊版的檔名
+    一律是寫死的 DBAASPR_，所以不能無條件相信 —— 可信度由
+    filename_is_trustworthy() 以實際資料判定。
+    """
+    stem = fn[:-4] if fn.endswith(".csv") else fn
+    return stem if stem.split("_")[0] in PREFIX_SYNTHESIS else None
 
 
-def resolve_web_id(num, web_id_from_csv, meta):
+def filename_is_trustworthy(agree, total):
+    """檔名前綴可不可信，用資料自己回答，不用猜。
+
+    拿「檔案內有真實 ID」的那些檔案當對照組：若檔名與內容的一致率
+    夠高，代表已經跑過改名，剩下的空殼檔也可以信任其檔名。
+    舊版佈局下一致率約為 16%（2,899/17,724），會被擋下來。
+    """
+    return total > 0 and agree / total >= 0.99
+
+
+def resolve_web_id(num, web_id_from_csv, meta, fn, trust_filename):
     """決定這筆 peptide 的 web_id，並記錄來源的權威性。
 
     回傳 (web_id, source)。source 一併寫進 DB，讓「這個值有多可信」
-    留在資料裡而不是消失在腳本邏輯裡。
+    留在資料裡而不是消失在腳本邏輯裡。權威性由高到低：
+
+      detail_csv  個別 CSV 內的真實 ID
+      filename    檔名（已驗證過與內容高度一致才採用）
+      api         官網 API 的落盤快取
+      derived     由總表 SYNTHESIS TYPE 推導 —— 輸入可能過期，最後退路
     """
     if web_id_from_csv:
         return web_id_from_csv, "detail_csv"
 
-    # 空殼 CSV（只有表頭、無序列列）：改用官網 API 的落盤快取
+    # 空殼 CSV（只有表頭、無序列列）。檔名已經是改名後的權威值，
+    # 而且隨 repo 一起發佈；API 快取則在 .gitignore 內，clone 後不存在。
+    if trust_filename:
+        v = web_id_from_filename(fn)
+        if v:
+            return v, "filename"
+
     p = os.path.join(API_CACHE, f"{num}.json")
     if os.path.exists(p):
         try:
@@ -146,8 +175,6 @@ def resolve_web_id(num, web_id_from_csv, meta):
         except (OSError, ValueError):
             pass
 
-    # 最後退路：由總表 SYNTHESIS TYPE 推導。標記為 derived，
-    # 因為輸入是我們自己可能過期的欄位（實測 17,724 筆中錯 1 筆）。
     derived = make_web_id(num, meta.get("synthesis_type"))
     if derived:
         return derived, "derived"
@@ -183,6 +210,7 @@ def main():
     stats = Counter()
     vocab = {}          # canonical -> [display, count]
     pep_rows, act_rows = [], []
+    fn_agree = [0, 0]   # [檔名與內容相符數, 可比對總數]
 
     print(f"解析 {len(files):,} 個 peptide CSV ...", flush=True)
     for n, fn in enumerate(files, 1):
@@ -210,8 +238,11 @@ def main():
 
         rec = dict(meta)
         rec.update(phys)
-        rec["web_id"], rec["web_id_source"] = resolve_web_id(num, web_id, meta)
-        stats["web_id_" + rec["web_id_source"]] += 1
+        if web_id:
+            fn_agree[1] += 1
+            fn_agree[0] += int(web_id_from_filename(fn) == web_id)
+        # web_id 延後決定：要先掃完全部檔案才知道檔名可不可信
+        rec["_fn"], rec["_web_id_csv"] = fn, web_id
         # 兩個來源的序列都保留。實測有 45 筆不一致，而且沒有哪一邊
         # 一律正確：末端殘基多半是個別 CSV 較完整（總表標成 X），
         # 但 Bogorol C/D 這類 D-amino acid 標示又是總表較正確。
@@ -258,6 +289,16 @@ def main():
                 stats["conc_unparsed"] += 1
             if u is None and unit:
                 stats["unit_unknown"] += 1
+
+    # ---- 決定 web_id ---------------------------------------------------
+    trust = filename_is_trustworthy(fn_agree[0], fn_agree[1])
+    print(f"檔名與內容一致率：{fn_agree[0]:,}/{fn_agree[1]:,}"
+          f"（{'採用檔名' if trust else '不採用檔名'}）", flush=True)
+    for rec in pep_rows:
+        rec["web_id"], rec["web_id_source"] = resolve_web_id(
+            rec["numeric_id"], rec.pop("_web_id_csv"), rec,
+            rec.pop("_fn"), trust)
+        stats["web_id_" + rec["web_id_source"]] += 1
 
     # ---- 寫入 peptide ------------------------------------------------
     print("寫入 peptide ...", flush=True)

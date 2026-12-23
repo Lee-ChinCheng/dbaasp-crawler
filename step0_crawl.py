@@ -97,8 +97,22 @@ def get_dbaasp_data(dbaasp_id):
                 data_rows.append(extracted_data)
                 
     df = pd.DataFrame(data_rows)
-    df.to_csv(f"{output_folder}/{sid}.csv", sep=",", index=False)
-    print(f'save {sid}.csv')
+
+    # 檔名用頁面上的真實 ID，不要沿用傳進來的 sid。
+    # 網站解析 ?id= 時只看數字、忽略前綴，所以用 DBAASPR_<num> 去查
+    # 也查得到，但頁面回的可能是 DBAASPS_/DBAASPN_。舊版一律存成
+    # DBAASPR_ 的結果是 84% 的檔名前綴是錯的（14,907/17,724）。
+    out_id = sid
+    if len(df):
+        first_col = df[cols[0]].astype(str)
+        real = first_col[first_col.str.match(r"^DBAASP[SRN]_\d+$")]
+        if len(real):
+            out_id = real.iloc[0]
+        else:
+            print(f'  warn: {sid} 頁面無真實 ID，沿用 {sid}')
+
+    df.to_csv(f"{output_folder}/{out_id}.csv", sep=",", index=False)
+    print(f'save {out_id}.csv')
 
 
 
